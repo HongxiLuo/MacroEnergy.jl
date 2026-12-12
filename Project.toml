@@ -36,6 +36,9 @@ SlurmClusterManager = "c82cd089-7bf7-41d7-976b-6b5d413cbe0a"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 
+[sources]
+MacroEnergySolvers = {path = "/home/al3792/MacroEnergySolvers.jl"}
+
 [extensions]
 MacroEnergyGurobiExt = "Gurobi"
 
