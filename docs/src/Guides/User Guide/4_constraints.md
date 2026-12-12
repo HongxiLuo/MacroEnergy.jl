@@ -49,7 +49,25 @@ The CO2 capacity constraint is used to limit the amount of CO2 that can be emitt
 MacroEnergy.add_model_constraint!(ct::CO2CapConstraint, n::Node{CO2}, model::Model)
 ```
 ## [Aggregated demand constraint](@id aggregated_demand_constraint_ref)
-The aggregated demand constraint sets the level of demand that must be met at a node over the entire optimization period.
+The aggregated demand constraint bounds the weighted net inflow at a node over the
+entire optimization period. By default, net inflow must be between 99% and 101%
+of the `rhs_policy.AggregatedDemandConstraint` target. This is a hard tolerance
+band, not an unbounded or penalized slack. A zero target requires exactly zero
+total net inflow. Production and transport can still vary across subperiods.
+
+Use `"AggregatedDemandConstraint": true` for the default 1% relative tolerance,
+or specify an inline setting for exact equality:
+
+```json
+"constraints": {
+    "AggregatedDemandConstraint": {"relative_tolerance": 0.0}
+}
+```
+
+`relative_tolerance` must be finite and in `[0, 1)`. The tolerance is a modeling
+allowance; it is separate from the solver's numerical feasibility tolerance and
+does not guarantee a faster solve.
+
 ```@docs
 MacroEnergy.add_model_constraint!(ct::AggregatedDemandConstraint, n::Node{T}, model::Model) where {T}
 ```

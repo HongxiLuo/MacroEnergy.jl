@@ -200,7 +200,9 @@ macro process_data(name, data, get_from_tuples)
         # Therefore, we recursive_merge! the constraints, and then
         # merge the rest of the data.
         if haskey($data, :constraints)
-            recursive_merge!($defaults_name[:constraints], $data[:constraints])
+            # Inline constraint settings can be dictionaries, while defaults
+            # may use Dict{Symbol,Bool}; merge into a promoted dictionary.
+            $defaults_name[:constraints] = recursive_merge($defaults_name[:constraints], $data[:constraints])
             $data[:constraints] = $defaults_name[:constraints]
         end
         merge!($defaults_name, $data)

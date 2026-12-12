@@ -1,4 +1,4 @@
-struct CementPlant{T} <: AbstractAsset
+struct CementPlant{T,M<:Union{Nothing,Edge{<:CementMaterials}}} <: AbstractAsset
     id::AssetId
     cement_transform::Transformation
     elec_edge::Union{Edge{<:Electricity},EdgeWithUC{<:Electricity}} # Electricity consumed
@@ -6,10 +6,21 @@ struct CementPlant{T} <: AbstractAsset
     cement_edge::Edge{<:Cement} # Cement produced
     co2_emissions_edge::Edge{<:CO2} # CO2 emissions
     co2_captured_edge::Edge{<:CO2Captured} # CO2 captured
+    cement_materials_edge::M # Optional for legacy cases without material accounting
 end
 
 CementPlant(id::AssetId, cement_transform::Transformation, elec_edge::Union{Edge{Electricity},EdgeWithUC{Electricity}}, fuel_edge::Edge{T}, cement_edge::Edge{Cement}, co2_emissions_edge::Edge{CO2}, co2_captured_edge::Edge{CO2Captured}) where T<:Commodity =
-    CementPlant{T}(id, cement_transform, elec_edge, fuel_edge, cement_edge, co2_emissions_edge, co2_captured_edge)
+    CementPlant(id, cement_transform, elec_edge, fuel_edge, cement_edge, co2_emissions_edge, co2_captured_edge, nothing)
+
+CementPlant(id::AssetId, cement_transform::Transformation, elec_edge::Union{Edge{Electricity},EdgeWithUC{Electricity}}, fuel_edge::Edge{T}, cement_edge::Edge{Cement}, co2_emissions_edge::Edge{CO2}, co2_captured_edge::Edge{CO2Captured}, cement_materials_edge::M) where {T<:Commodity,M<:Union{Nothing,Edge{<:CementMaterials}}} =
+    CementPlant{T,M}(id, cement_transform, elec_edge, fuel_edge, cement_edge, co2_emissions_edge, co2_captured_edge, cement_materials_edge)
+
+# The existing component traversal skips an absent legacy material input.
+fieldnames(::Type{CementPlant{T,Nothing}}) where {T} =
+    filter(name -> name ∉ (:id, :cement_materials_edge), Base.fieldnames(CementPlant{T,Nothing}))
+
+# Preserve resource type labels used by existing output and accounting tools.
+get_type(::CementPlant{T}) where {T} = "CementPlant{$(typesymbol(T))}"
 
 function default_data(t::Type{CementPlant}, id=missing, style="full")
     if style == "full"
@@ -26,6 +37,7 @@ function full_default_data(::Type{CementPlant}, id=missing)
             :timedata => "Cement",
             :fuel_consumption_rate => 0.0,
             :elec_consumption_rate => 0.0,
+            :cement_materials_consumption_rate => 0.0,
             :fuel_emission_rate => 0.0,
             :process_emission_rate => 0.0,
             :co2_capture_rate => 0.0,
@@ -39,6 +51,11 @@ function full_default_data(::Type{CementPlant}, id=missing)
             ),
             :fuel_edge => @edge_data(
                 :commodity => missing
+            ),
+            :cement_materials_edge => @edge_data(
+                :commodity => "CementMaterials",
+                :unidirectional => true,
+                :has_capacity => false,
             ),
             :cement_edge => @edge_data(
                 :commodity=>"Cement",
@@ -78,6 +95,7 @@ function simple_default_data(::Type{CementPlant}, id=missing)
         :variable_om_cost => 0.0,
         :fuel_consumption_rate => 0.0,
         :elec_consumption_rate => 0.0,
+        :cement_materials_consumption_rate => 0.0,
         :fuel_emission_rate => 0.0,
         :process_emission_rate => 0.0,
         :co2_capture_rate => 0.0,
@@ -87,6 +105,8 @@ end
 function make(asset_type::Type{CementPlant}, data::AbstractDict{Symbol,Any}, system::System)
     id = AssetId(data[:id])
     location = as_symbol_or_missing(get(data, :location, missing))
+    materials_configured = haskey(get(data, :edges, Dict()), :cement_materials_edge) ||
+        haskey(data, :cement_materials_start_vertex)
 
     @setup_data(asset_type, data, id)
 
@@ -109,6 +129,39 @@ function make(asset_type::Type{CementPlant}, data::AbstractDict{Symbol,Any}, sys
         location = location,
         constraints = get(transform_data, :constraints, [BalanceConstraint()]),
     )
+
+    materials_rate = Float64(get(transform_data, :cement_materials_consumption_rate, 0.0))
+    isfinite(materials_rate) && materials_rate >= 0.0 ||
+        throw(ArgumentError("CementPlant cement_materials_consumption_rate must be finite and nonnegative"))
+    cement_materials_edge = nothing
+    if materials_configured || materials_rate > 0.0
+        haskey(system.time_data, :CementMaterials) ||
+            throw(ArgumentError("CementPlant material input requires CementMaterials commodity and time data"))
+        cement_materials_edge_key = :cement_materials_edge
+        @process_data(
+            cement_materials_edge_data,
+            data[:edges][cement_materials_edge_key],
+            [
+                (data[:edges][cement_materials_edge_key], key),
+                (data[:edges][cement_materials_edge_key], Symbol("cement_materials_", key)),
+                (data, Symbol("cement_materials_", key)),
+            ]
+        )
+        @start_vertex(
+            cement_materials_start_node,
+            cement_materials_edge_data,
+            CementMaterials,
+            [(cement_materials_edge_data, :start_vertex), (data, :location)],
+        )
+        cement_materials_edge = Edge(
+            Symbol(id, "_", cement_materials_edge_key),
+            cement_materials_edge_data,
+            system.time_data[:CementMaterials],
+            CementMaterials,
+            cement_materials_start_node,
+            cement_transform,
+        )
+    end
 
     # Electricity Edge
     elec_edge_key = :elec_edge
@@ -263,6 +316,13 @@ function make(asset_type::Type{CementPlant}, data::AbstractDict{Symbol,Any}, sys
         :fuel_to_cement,
         flow(fuel_edge) == get(transform_data, :fuel_consumption_rate, 1.0) * flow(cement_edge)
     )
+    if !isnothing(cement_materials_edge)
+        @add_balance(
+            cement_transform,
+            :materials_to_cement,
+            flow(cement_materials_edge) == materials_rate * flow(cement_edge)
+        )
+    end
     @add_balance(
         cement_transform,
         :co2_emissions,
@@ -280,5 +340,5 @@ function make(asset_type::Type{CementPlant}, data::AbstractDict{Symbol,Any}, sys
         flow(cement_edge)
     )
     
-    return CementPlant(id, cement_transform, elec_edge, fuel_edge, cement_edge, co2_emissions_edge, co2_captured_edge)
+    return CementPlant(id, cement_transform, elec_edge, fuel_edge, cement_edge, co2_emissions_edge, co2_captured_edge, cement_materials_edge)
 end

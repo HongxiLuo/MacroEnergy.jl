@@ -42,6 +42,7 @@ abstract type Biomass <: Commodity end ## tonnes
 abstract type Uranium <: Commodity end ## MWh
 abstract type LiquidFuels <: Commodity end ## MWh
 abstract type Cement <: Commodity end ## tonnes
+abstract type CementMaterials <: Commodity end ## tonnes of aggregate cement material input
 abstract type Aluminum <: Commodity end ## tonnes
 abstract type AluminumScrap <: Commodity end ## tonnes
 abstract type Alumina <: Commodity end ## tonnes
@@ -261,6 +262,7 @@ export AbstractAsset,
     Biomass,
     Coal,
     Cement,
+    CementMaterials,
     CrudeSteel,
     BECCSElectricity,
     BECCSHydrogen,

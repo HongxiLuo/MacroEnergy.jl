@@ -6,6 +6,7 @@ const DEFAULT_UNITS = Dict{Symbol,Symbol}(
     :CO2 => :t,
     :CO2Captured => :t,
     :Biomass => :t,
+    :CementMaterials => :t,
 )
 
 function convert_power_to_energy_unit(unit::Symbol)::Symbol
@@ -23,4 +24,4 @@ function unit(commodity::Symbol, f::Function)::Symbol
         @warn("Unit not supported.")
     end
 end
-unit(commodity::DataType, f::Function)::Symbol = unit(Symbol(commodity), f)
+unit(commodity::DataType, f::Function)::Symbol = unit(typesymbol(commodity), f)

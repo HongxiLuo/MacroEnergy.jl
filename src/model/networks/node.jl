@@ -171,11 +171,22 @@ function planning_model!(n::Node, model::Model)
         ct_all = findall(isa.(n.constraints, PolicyConstraint))
         for ct in ct_all
             ct_type = typeof(n.constraints[ct])
-            n.policy_budgeting_constraints[ct_type] = @constraint(
-                model,
-                sum(n.policy_budgeting_vars[Symbol(string(ct_type) * "_Budget")]) ==
-                rhs_policy(n, ct_type)
-            )
+            budget = sum(n.policy_budgeting_vars[Symbol(string(ct_type) * "_Budget")])
+            target = rhs_policy(n, ct_type)
+            if n.constraints[ct] isa AggregatedDemandConstraint
+                # Bound the annual total, not each subperiod's share: net exports
+                # in one subperiod may be offset by imports in another.
+                tolerance = aggregated_demand_tolerance(n.constraints[ct]) * abs(target)
+                if iszero(tolerance)
+                    n.policy_budgeting_constraints[ct_type] = @constraint(model, budget == target)
+                else
+                    n.policy_budgeting_constraints[ct_type] = @constraint(
+                        model, target - tolerance <= budget <= target + tolerance
+                    )
+                end
+            else
+                n.policy_budgeting_constraints[ct_type] = @constraint(model, budget == target)
+            end
         end
     end
     return nothing

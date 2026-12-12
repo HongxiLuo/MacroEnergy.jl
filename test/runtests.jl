@@ -11,6 +11,7 @@ with_logger(test_logger) do
     Test.@testset verbose = true "Load Inputs" begin
         include("test_workflow.jl")
         include("test_balance_data.jl")
+        include("test_aggregated_demand.jl")
         include("test_supply_inputs.jl")
         include("test_download_examples.jl")
         include("test_user_additions.jl")
@@ -30,6 +31,7 @@ with_logger(test_logger) do
             include("asset_tests/test_asset_beccsliquidfuels_balance.jl")
             include("asset_tests/test_asset_beccsnaturalgas_balance.jl")
             include("asset_tests/test_asset_cementplant_balance.jl")
+            include("asset_tests/test_asset_cementplant_materials.jl")
             include("asset_tests/test_asset_bfbof_balance.jl")
             include("asset_tests/test_asset_bfbofccs_balance.jl")
             include("asset_tests/test_asset_dreaf_balance.jl")

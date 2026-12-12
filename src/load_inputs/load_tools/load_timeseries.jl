@@ -13,7 +13,8 @@ function load_time_series_data!(system::System, data::AbstractDict{Symbol,Any})
             time_series = value
         else
             file_path = rel_or_abs_path(value[:path], system.data_dirpath)
-            time_series = load_time_series_data(file_path, value[:header])
+            time_series = load_time_series_data(file_path, value[:header];
+                row_filter = get(value, :row_filter, nothing))
         end
         update_data!(data, keys[1:end-1], time_series) # end-1 to exclude the :timeseries key itself and replace it with the actual data
     end
@@ -23,8 +24,22 @@ end
 
 function load_time_series_data(
     file_path::AbstractString,
-    header::T,
+    header::T;
+    row_filter::Union{Nothing,AbstractDict} = nothing,
 )::Vector{Float64} where {T<:Union{Symbol,String}}
+    if !isnothing(row_filter)
+        isempty(row_filter) && throw(ArgumentError("A price-table row_filter must not be empty"))
+        columns = unique(vcat([Symbol(header)], Symbol.(collect(keys(row_filter)))))
+        data = read_csv(file_path, columns)
+        for (key, expected) in row_filter
+            column = Symbol(key)
+            filter!(row -> !ismissing(row[column]) && string(row[column]) == string(expected), data)
+        end
+        nrow(data) == 1 || throw(ArgumentError(
+            "Price selector $(row_filter) must match exactly one row in $(file_path); found $(nrow(data))"
+        ))
+        return Float64.(data[!, Symbol(header)])
+    end
     time_series = read_csv(file_path, Symbol(header))
     return time_series[!, header]
 end

@@ -14,7 +14,9 @@ function run_mga(
     EP::Model,
     path::AbstractString;
     rng = nothing,
-    least_cost_original = nothing
+    least_cost_original = nothing,
+    direction = nothing,
+    index = nothing
 )
     validate_mga(case)
     # An externally supplied baseline permits MGA without a least-cost solve.
@@ -37,6 +39,8 @@ function run_mga(
     # Sort the (period, group) keys so random weights and output group indices
     # do not depend on dictionary insertion order
     mga_groups = sort!(collect(keys(EP[:vMGA])))
+    # VariableMinMax optimizes each group across all periods at once.
+    minmax_groups = sort!(unique(last.(mga_groups)))
 
     # Every MGA solve can cost up to epsilon more than the least-cost solution.
     # abs keeps positive epsilon a relaxation when the objective is negative.
@@ -45,7 +49,14 @@ function run_mga(
         least_cost_original / parameter_scale^2
     budget_limit = least_cost + slack * abs(least_cost)
 
-    jobs = create_mga_jobs(mga_groups, mga_settings, rng)
+    # Optionally keep one direction and/or index (iteration for RandomVector,
+    # group for VariableMinMax) so each solve can run as its own batch job.
+    # All jobs are still created so random weights match an unsplit run.
+    jobs = filter(create_mga_jobs(mga_groups, minmax_groups, mga_settings, rng)) do job
+        (isnothing(direction) || job.direction == direction) &&
+            (isnothing(index) || index == (job.group_index == 0 ? job.iteration : job.group_index))
+    end
+    isempty(jobs) && error("No MGA job matches direction=$direction, index=$index.")
 
     # Save the cost expression before replacing the objective for each MGA job.
     # Add the shared budget once to the baseline model.
@@ -56,11 +67,13 @@ function run_mga(
 
     isempty(cost_coefficients) && error("The system cost has no variable coefficients.")
     mkpath(path)
-    open(joinpath(path, "mga_budget_coefficients.txt"), "w") do io
+    # Per-direction name: split max and min jobs share path and run concurrently.
+    budget_report = joinpath(path, "mga_budget_coefficients$(isnothing(direction) ? "" : "_$direction").txt")
+    open(budget_report, "w") do io
         report_mga_budget_coefficients(io, system_cost; budget_limit=budget_limit)
     end
     
-    println("MGA budget coefficient report: ", joinpath(path, "mga_budget_coefficients.txt"))
+    println("MGA budget coefficient report: ", budget_report)
     @constraint(EP, mga_budget, system_cost <= budget_limit)
     println("Parameter scale=$parameter_scale; MGA budget row: terms=$(length(cost_coefficients)), " *
             "RHS=$budget_limit, " *
@@ -75,13 +88,8 @@ function run_mga(
     output_dirs = Dict{String,String}()
     for job in jobs
         (; iteration, group_index, weights, direction, sense) = job
-        # RandomVector uses every group; VariableMinMax uses one group.
-        if group_index == 0
-            @objective(EP, sense,
-                sum(weights[k] * EP[:vMGA][group] for (k, group) in enumerate(mga_groups)))
-        else
-            @objective(EP, sense, EP[:vMGA][mga_groups[group_index]])
-        end
+        @objective(EP, sense,
+            sum(weights[k] * EP[:vMGA][group] for (k, group) in enumerate(mga_groups)))
 
         optimize!(EP)
 
@@ -137,7 +145,7 @@ function run_mga(
         )
         if group_index != 0
             summary = merge(summary,
-                (group_index = group_index, group = string(mga_groups[group_index])))
+                (group_index = group_index, group = join(minmax_groups[group_index], "_")))
         end
 
         CSV.write(joinpath(outpath, "mga_summary.csv"), DataFrame([summary]))
@@ -219,8 +227,9 @@ function create_mga_output_dir(results_path::AbstractString, direction::Abstract
     end
 end
 
-"""Create MGA objectives in solve order, pairing max and min for each vector or group."""
-function create_mga_jobs(groups, settings, rng)
+"""Create MGA objective weights over `groups` in solve order, pairing max and min.
+RandomVector draws random weights; VariableMinMax weights one group in every period."""
+function create_mga_jobs(groups, minmax_groups, settings, rng)
     jobs = NamedTuple[]
     if settings.MGAAlgorithm == "RandomVector"
         for iteration in 1:settings.NumIterations
@@ -230,9 +239,10 @@ function create_mga_jobs(groups, settings, rng)
             end
         end
     elseif settings.MGAAlgorithm == "VariableMinMax"
-        for group_index in eachindex(groups)
+        for (group_index, minmax_group) in enumerate(minmax_groups)
+            weights = [Float64(last(group) == minmax_group) for group in groups]
             for (direction, sense) in (("max", MOI.MAX_SENSE), ("min", MOI.MIN_SENSE))
-                push!(jobs, (; iteration = 1, group_index, weights = nothing, direction, sense))
+                push!(jobs, (; iteration = 1, group_index, weights, direction, sense))
             end
         end
     else
